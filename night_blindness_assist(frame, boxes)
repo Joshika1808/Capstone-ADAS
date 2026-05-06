@@ -1,0 +1,111 @@
+# ================= NIGHT BLINDNESS ASSIST (VOICE + COUNTDOWN) =================
+
+import pyttsx3
+import time
+
+engine = pyttsx3.init()
+engine.setProperty('rate', 160)
+
+last_spoken_color = ""
+last_spoken_count = ""
+last_voice_time = 0
+
+def speak(text):
+    global last_voice_time
+    if time.time() - last_voice_time < 2:
+        return
+    engine.say(text)
+    engine.runAndWait()
+    last_voice_time = time.time()
+
+
+def detect_traffic_light_color(frame, box):
+    x, y, w, h, label, conf, tid = box
+
+    roi = frame[y:y+h, x:x+w]
+    if roi.size == 0:
+        return "UNKNOWN"
+
+    hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
+
+    red1 = cv2.inRange(hsv, (0,120,120), (10,255,255))
+    red2 = cv2.inRange(hsv, (160,120,120), (179,255,255))
+    yellow = cv2.inRange(hsv, (15,120,120), (35,255,255))
+    green = cv2.inRange(hsv, (35,80,80), (95,255,255))
+
+    r = cv2.countNonZero(red1) + cv2.countNonZero(red2)
+    yv = cv2.countNonZero(yellow)
+    g = cv2.countNonZero(green)
+
+    if max(r, yv, g) == 0:
+        return "UNKNOWN"
+    if r > yv and r > g:
+        return "RED"
+    if yv > r and yv > g:
+        return "YELLOW"
+    return "GREEN"
+
+
+def detect_countdown(frame, box):
+    x, y, w, h, *_ = box
+
+    roi = frame[y:y+h*2, x:x+w]
+    if roi.size == 0:
+        return None
+
+    gray = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY)
+    _, th = cv2.threshold(gray, 150, 255, cv2.THRESH_BINARY_INV)
+
+    contours, _ = cv2.findContours(th, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+
+    for cnt in contours:
+        area = cv2.contourArea(cnt)
+        if area < 150:
+            continue
+
+        x1, y1, w1, h1 = cv2.boundingRect(cnt)
+        digit_roi = gray[y1:y1+h1, x1:x1+w1]
+
+        if digit_roi.size == 0:
+            continue
+
+        digit_roi = cv2.resize(digit_roi, (28, 28))
+        avg = np.mean(digit_roi)
+
+        if avg < 100:
+            return "3"
+        elif avg < 130:
+            return "2"
+        elif avg < 160:
+            return "1"
+
+    return None
+
+
+def night_blindness_assist(frame, boxes):
+    global last_spoken_color, last_spoken_count
+
+    for b in boxes:
+        if b[4] == "traffic light":
+
+            color = detect_traffic_light_color(frame, b)
+
+            if color != last_spoken_color:
+                if color == "RED":
+                    speak("Stop")
+                elif color == "YELLOW":
+                    speak("Get ready")
+                elif color == "GREEN":
+                    speak("Go")
+
+                last_spoken_color = color
+
+            count = detect_countdown(frame, b)
+
+            if count and count != last_spoken_count:
+                speak(count)
+
+                if count == "1":
+                    speak("Go")
+
+                last_spoken_count = count
